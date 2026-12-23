@@ -1,5 +1,6 @@
 import os
 import json
+import ssl
 import uuid
 import time
 import logging
@@ -14,6 +15,8 @@ logger = logging.getLogger("payment")
 app = FastAPI(title="RoboShop Payment Service")
 
 AMQP_HOST = os.getenv("AMQP_HOST", "rabbitmq")
+AMQP_PORT = int(os.getenv("AMQP_PORT", "5672"))
+AMQP_SSL = os.getenv("AMQP_SSL", "false").lower() == "true"
 AMQP_USER = os.getenv("AMQP_USER", "guest")
 AMQP_PASS = os.getenv("AMQP_PASS", "guest")
 CART_URL = os.getenv("CART_URL", "http://cart:8003")
@@ -29,10 +32,17 @@ rabbitmq_channel = None
 def connect_rabbitmq():
     global rabbitmq_connection, rabbitmq_channel
     credentials = pika.PlainCredentials(AMQP_USER, AMQP_PASS)
+    parameters = {
+        "host": AMQP_HOST,
+        "port": AMQP_PORT,
+        "credentials": credentials,
+    }
+    if AMQP_SSL:
+        parameters["ssl_options"] = pika.SSLOptions(ssl.create_default_context(), AMQP_HOST)
     for i in range(30):
         try:
             rabbitmq_connection = pika.BlockingConnection(
-                pika.ConnectionParameters(host=AMQP_HOST, credentials=credentials)
+                pika.ConnectionParameters(**parameters)
             )
             rabbitmq_channel = rabbitmq_connection.channel()
             rabbitmq_channel.exchange_declare(exchange=EXCHANGE, exchange_type="direct", durable=True)
