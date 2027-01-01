@@ -6,7 +6,8 @@ import time
 import logging
 import pika
 import httpx
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request, Response
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from pydantic import BaseModel
 
 logging.basicConfig(level=logging.INFO)
@@ -27,6 +28,36 @@ ROUTING_KEY = "orders"
 
 rabbitmq_connection = None
 rabbitmq_channel = None
+
+HTTP_REQUESTS = Counter(
+    "http_requests_total",
+    "Total number of HTTP requests.",
+    ["method", "route", "status"],
+)
+HTTP_DURATION = Histogram(
+    "http_request_duration_seconds",
+    "HTTP request latency in seconds.",
+    ["method", "route", "status"],
+    buckets=(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10),
+)
+
+
+@app.middleware("http")
+async def record_metrics(request: Request, call_next):
+    start = time.perf_counter()
+    status = 500  # Kept when the handler raises.
+    try:
+        response = await call_next(request)
+        status = response.status_code
+        return response
+    finally:
+        # The route template, so ids never become label values.
+        matched = request.scope.get("route")
+        route = matched.path if matched else "unmatched"
+        if route not in ("/health", "/metrics"):
+            labels = (request.method, route, str(status))
+            HTTP_REQUESTS.labels(*labels).inc()
+            HTTP_DURATION.labels(*labels).observe(time.perf_counter() - start)
 
 
 def connect_rabbitmq():
@@ -64,6 +95,11 @@ class PaymentRequest(BaseModel):
 @app.on_event("startup")
 async def startup():
     connect_rabbitmq()
+
+
+@app.get("/metrics")
+def metrics():
+    return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.get("/health")

@@ -35,6 +35,8 @@ service:
     - name: http
       port: 8005
       targetPort: http
+serviceMonitor:
+  enabled: true
 configMaps:
   - name: payment
     data:
